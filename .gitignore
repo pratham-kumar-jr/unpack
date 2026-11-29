@@ -1,0 +1,5 @@
+node_modules/
+src-tauri/target/
+src-tauri/gen/schemas/
+old-build/
+.DS_Store

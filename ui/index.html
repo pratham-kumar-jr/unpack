@@ -1,0 +1,606 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Unpack</title>
+<style>
+  :root {
+    --bg: #f5f5f7; --panel: #ffffff; --text: #1d1d1f; --muted: #6e6e73;
+    --line: #d2d2d7; --accent: #0a84ff; --accent-text: #ffffff;
+    --ok: #34c759; --warn: #ff9f0a; --bad: #ff453a; --bar-bg: #e5e5ea; --seg: #e3e3e8;
+    --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #1e1e20; --panel: #2a2a2d; --text: #f5f5f7; --muted: #98989d;
+      --line: #3a3a3d; --accent: #0a84ff; --bar-bg: #3a3a3d; --seg: #343437;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    background: var(--bg); color: var(--text);
+    font: 13px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", Helvetica, Arial, sans-serif;
+    -webkit-user-select: none; user-select: none;
+    display: flex; flex-direction: column; height: 100vh;
+  }
+  main { padding: 14px 20px 14px; display: flex; flex-direction: column; gap: 12px; flex: 1; min-height: 0; }
+  .drop { outline: 2px dashed var(--accent); outline-offset: -8px; }
+  label { display: block; color: var(--muted); font-size: 11px; margin-bottom: 4px; letter-spacing: .02em; text-transform: uppercase; }
+  .row { display: flex; gap: 8px; align-items: center; }
+  input[type=text], input[type=password], select {
+    flex: 1; min-width: 0; padding: 7px 9px; border: 1px solid var(--line); border-radius: 7px;
+    background: var(--panel); color: var(--text); font: inherit; -webkit-user-select: text; user-select: text;
+  }
+  select { flex: 0 0 auto; padding-right: 24px; }
+  input[type=text]:focus, input[type=password]:focus, select:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+  button {
+    padding: 7px 12px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel);
+    color: var(--text); font: inherit; cursor: pointer; white-space: nowrap;
+  }
+  button:hover { filter: brightness(0.97); }
+  button:disabled { opacity: .45; cursor: default; }
+  button.primary { background: var(--accent); color: var(--accent-text); border-color: transparent; font-weight: 600; }
+  button.danger { color: var(--bad); }
+  .seg { display: inline-flex; background: var(--seg); border-radius: 8px; padding: 2px; align-self: center; }
+  .seg button { border: 0; background: transparent; padding: 5px 16px; border-radius: 6px; color: var(--muted); }
+  .seg button.on { background: var(--panel); color: var(--text); font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,.15); }
+  .seg button:disabled { opacity: 1; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+  .facts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+  .facts.five { grid-template-columns: 2fr 1.1fr 1fr 1fr 1fr; }
+  .fact { min-width: 0; }
+  .fact small { display: block; color: var(--muted); font-size: 11px; }
+  .fact b { font-weight: 600; font-variant-numeric: tabular-nums; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .note { margin-top: 8px; font-size: 12px; }
+  .note.ok { color: var(--ok); } .note.warn { color: var(--warn); } .note.bad { color: var(--bad); }
+  .notes .note { margin-top: 4px; }
+  .bar { height: 8px; background: var(--bar-bg); border-radius: 4px; overflow: hidden; }
+  .bar > i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .2s; }
+  .bar.done > i { background: var(--ok); } .bar.fail > i { background: var(--bad); }
+  .status { display: flex; justify-content: space-between; color: var(--muted); font-size: 12px; margin-top: 6px; font-variant-numeric: tabular-nums; }
+  .status .cur { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; margin-right: 12px; font-family: var(--mono); font-size: 11px; }
+  pre#log {
+    flex: 1; min-height: 70px; margin: 0; overflow: auto; padding: 8px 10px; border-radius: 8px;
+    background: var(--panel); border: 1px solid var(--line); color: var(--muted);
+    font: 11px/1.5 var(--mono); white-space: pre-wrap; word-break: break-all; -webkit-user-select: text; user-select: text;
+  }
+  footer { display: flex; gap: 8px; align-items: center; justify-content: flex-end; padding: 0 20px 16px; }
+  footer .left { margin-right: auto; color: var(--muted); font-size: 11px; font-family: var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .hidden { display: none !important; }
+  /* viewer */
+  #viewer { display: flex; flex-direction: column; gap: 10px; flex: 1; min-height: 0; }
+  .vhead { display: flex; gap: 12px; align-items: flex-start; }
+  .cover { width: 92px; height: 92px; border-radius: 10px; flex: 0 0 auto; object-fit: cover; background: var(--seg);
+           display: flex; align-items: center; justify-content: center; color: var(--muted); font: 600 11px var(--mono); }
+  .vmeta { flex: 1; min-width: 0; }
+  .vmeta h2 { margin: 0 0 2px; font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .vmeta .cid { font: 11px var(--mono); color: var(--muted); -webkit-user-select: text; user-select: text; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .vmeta .facts { margin-top: 8px; grid-template-columns: repeat(5, 1fr); }
+  .tag { display: inline-block; font-size: 10px; font-weight: 600; padding: 1px 6px; border-radius: 4px; margin-left: 6px; vertical-align: 2px; background: var(--seg); color: var(--muted); }
+  .tag.warn { color: var(--warn); }
+  details.vdet { font-size: 11px; color: var(--muted); }
+  details.vdet summary { cursor: pointer; }
+  details.vdet div { font-family: var(--mono); -webkit-user-select: text; user-select: text; }
+  .ftools { display: flex; gap: 8px; align-items: center; }
+  .ftools input { flex: 1; }
+  .ftools small { color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+  #flist { flex: 1; min-height: 80px; overflow: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; font: 11px/1.7 var(--mono); }
+  #flist .r { display: flex; gap: 12px; padding: 0 10px; border-bottom: 1px solid var(--bar-bg); -webkit-user-select: text; user-select: text; }
+  #flist .r span:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #flist .r span:last-child { color: var(--muted); font-variant-numeric: tabular-nums; }
+  #flist .more { padding: 6px 10px; color: var(--muted); }
+  body.view #viewer:not(.hidden) ~ pre#log { flex: 0 0 auto; height: 78px; min-height: 0; }
+</style>
+</head>
+<body>
+<main id="main">
+  <div class="seg" role="tablist">
+    <button id="modeExtract" class="on" role="tab">Extract archive</button>
+    <button id="modeFpkg" role="tab">Make PS5 FPKG</button>
+    <button id="modeView" role="tab">View PKG</button>
+  </div>
+
+  <div>
+    <label id="srcLabel">Archive (first part)</label>
+    <div class="row">
+      <input id="archive" type="text" placeholder="Drop a file here or browse… e.g. part01.rar" spellcheck="false">
+      <button id="browseArchive">Browse…</button>
+      <button id="browseFolder" class="hidden">Folder…</button>
+    </div>
+  </div>
+  <div id="pwRow">
+    <label id="pwLabel">Password (leave empty if none)</label>
+    <div class="row">
+      <input id="password" type="password" placeholder="Password" spellcheck="false" autocomplete="off">
+      <button id="togglePw" title="Show or hide the password">Show</button>
+    </div>
+  </div>
+  <div id="outRow">
+    <label id="outLabel">Extract to</label>
+    <div class="row">
+      <input id="out" type="text" placeholder="Output folder" spellcheck="false">
+      <button id="browseOut">Browse…</button>
+      <select id="kraken" class="hidden" title="Kraken compression for the .pkg">
+        <option value="fast" selected>Compress: fast</option>
+        <option value="balanced">Compress: balanced</option>
+        <option value="smallest">Compress: smallest</option>
+        <option value="stored">No compression</option>
+      </select>
+    </div>
+  </div>
+
+  <div id="facts" class="panel hidden">
+    <div class="facts">
+      <div class="fact"><small>Files</small><b id="fFiles">–</b></div>
+      <div class="fact"><small>Volumes</small><b id="fVol">–</b></div>
+      <div class="fact"><small>Unpacked size</small><b id="fSize">–</b></div>
+      <div class="fact"><small>Free on disk</small><b id="fFree">–</b></div>
+    </div>
+    <div id="spaceNote" class="note"></div>
+  </div>
+
+  <div id="gFacts" class="panel hidden">
+    <div class="facts five">
+      <div class="fact"><small>Title</small><b id="gTitle">–</b></div>
+      <div class="fact"><small>Title ID</small><b id="gId">–</b></div>
+      <div class="fact"><small>Version</small><b id="gVer">–</b></div>
+      <div class="fact"><small>Game size</small><b id="gSize">–</b></div>
+      <div class="fact"><small>Free on disk</small><b id="gFree">–</b></div>
+    </div>
+    <div id="gNotes" class="notes"></div>
+  </div>
+
+  <div id="viewer" class="hidden">
+    <div class="panel vhead">
+      <div id="vCoverBox" class="cover">PKG</div>
+      <div class="vmeta">
+        <h2 id="vTitle">–</h2>
+        <div id="vCid" class="cid">–</div>
+        <div class="facts">
+          <div class="fact"><small>Title ID</small><b id="vId">–</b></div>
+          <div class="fact"><small>Version</small><b id="vVer">–</b></div>
+          <div class="fact"><small>Firmware</small><b id="vFw">–</b></div>
+          <div class="fact"><small>Package</small><b id="vPkg">–</b></div>
+          <div class="fact"><small>Content</small><b id="vSize">–</b></div>
+        </div>
+        <div id="vNotes" class="notes"></div>
+        <details class="vdet"><summary>Package details</summary><div id="vDetails"></div></details>
+      </div>
+    </div>
+    <div class="ftools">
+      <input id="vFilter" type="text" placeholder="Filter files… (e.g. eboot, sce_sys/, .pak)" spellcheck="false">
+      <select id="vSort"><option value="path">Sort: path</option><option value="size">Sort: size</option></select>
+      <small id="vCount"></small>
+    </div>
+    <div id="flist"></div>
+  </div>
+
+  <div id="progressWrap" class="hidden">
+    <div id="bar" class="bar"><i id="fill"></i></div>
+    <div class="status">
+      <span id="cur" class="cur"></span>
+      <span id="pct">0%</span>
+      <span id="eta" style="margin-left:12px"></span>
+    </div>
+  </div>
+
+  <pre id="log"></pre>
+</main>
+<footer>
+  <span id="tool" class="left"></span>
+  <button id="openOut" class="hidden">Open folder</button>
+  <button id="copyCid" class="hidden">Copy content ID</button>
+  <button id="cancel" class="danger hidden">Cancel</button>
+  <button id="check">Check</button>
+  <button id="extract" class="primary">Extract</button>
+</footer>
+
+<script>
+(() => {
+  const T = window.__TAURI__;
+  const invoke = T.core.invoke;
+  const $ = id => document.getElementById(id);
+  const el = {
+    archive: $('archive'), password: $('password'), out: $('out'), facts: $('facts'),
+    fFiles: $('fFiles'), fVol: $('fVol'), fSize: $('fSize'), fFree: $('fFree'), spaceNote: $('spaceNote'),
+    gFacts: $('gFacts'), gTitle: $('gTitle'), gId: $('gId'), gVer: $('gVer'), gSize: $('gSize'), gFree: $('gFree'), gNotes: $('gNotes'),
+    progressWrap: $('progressWrap'), bar: $('bar'), fill: $('fill'), cur: $('cur'), pct: $('pct'), eta: $('eta'),
+    log: $('log'), tool: $('tool'), openOut: $('openOut'), cancel: $('cancel'), check: $('check'), extract: $('extract'),
+    main: $('main'), kraken: $('kraken'), browseFolder: $('browseFolder'),
+  };
+  // Each mode keeps its own source/output so switching back and forth loses nothing.
+  let mode = 'extract';
+  const fields = { extract: { src: '', out: '', outTouched: false }, fpkg: { src: '', out: '', outTouched: false } };
+  const tools = { extract: { text: '', bad: false }, fpkg: { text: '', bad: false } };
+  let running = false;
+  let cancelled = false;
+  let startedAt = 0;
+  let checked = false;
+  let probe = null;      // last fpkg_probe result
+  let lastOutput = '';   // the .pkg written, for "Show in Finder"
+  fields.view = { src: '', out: '', outTouched: false };
+  let view = null;           // last opened package (fpkg_probe with files)
+
+  const fmt = n => {
+    if (!n && n !== 0) return '–';
+    const u = ['B', 'KB', 'MB', 'GB', 'TB']; let i = 0; let v = n;
+    while (v >= 1024 && i < u.length - 1) { v /= 1024; i++; }
+    return (i === 0 ? v : v.toFixed(v >= 100 ? 0 : v >= 10 ? 1 : 2)) + ' ' + u[i];
+  };
+  const log = (s) => { el.log.textContent += s + '\n'; el.log.scrollTop = el.log.scrollHeight; };
+  const clearLog = () => { el.log.textContent = ''; };
+  const parentDir = p => { const t = p.replace(/\/+$/, ''); return t.slice(0, t.lastIndexOf('/')) || '/'; };
+
+  const defaultOut = (p) => {
+    if (mode === 'fpkg') return parentDir(p);
+    const slash = p.lastIndexOf('/');
+    const dir = p.slice(0, slash);
+    let base = p.slice(slash + 1).replace(/\.(part\d+\.rar|rar|7z|zip|001|tar\.(gz|xz|bz2|zst)|tgz|tar|iso|dmg|gz|xz|bz2)$/i, '');
+    if (!base) base = 'extracted';
+    return dir + '/' + base;
+  };
+
+  const setArchive = (p) => {
+    el.archive.value = p;
+    if (!fields[mode].outTouched) el.out.value = defaultOut(p);
+    resetState();
+    try { localStorage.setItem(mode === 'fpkg' ? 'lastFpkgSource' : mode === 'view' ? 'lastPkg' : 'lastArchive', p); } catch (_) {}
+    if (mode === 'view' && p) openPkg();
+  };
+
+  const resetState = () => {
+    checked = false; probe = null;
+    el.facts.classList.add('hidden'); el.gFacts.classList.add('hidden');
+    el.openOut.classList.add('hidden');
+    if (mode !== 'view') { view = null; $('viewer').classList.add('hidden'); }
+    $('copyCid').classList.toggle('hidden', !(mode === 'view' && view && view.content_id));
+    el.progressWrap.classList.add('hidden');
+    el.bar.classList.remove('done', 'fail');
+    el.fill.style.width = '0%'; el.pct.textContent = '0%'; el.cur.textContent = ''; el.eta.textContent = '';
+  };
+
+  const setBusy = (b) => {
+    running = b;
+    el.cancel.classList.toggle('hidden', !b);
+    el.check.disabled = b; el.extract.disabled = b;
+    el.archive.disabled = b; el.password.disabled = b; el.out.disabled = b; el.kraken.disabled = b;
+    $('browseArchive').disabled = b; $('browseOut').disabled = b; el.browseFolder.disabled = b;
+    $('modeExtract').disabled = b; $('modeFpkg').disabled = b; $('modeView').disabled = b;
+    $('copyCid').disabled = b; $('vFilter').disabled = b;
+  };
+
+  const showTool = () => {
+    const t = mode === 'extract' ? tools.extract : tools.fpkg;
+    el.tool.textContent = t.text; el.tool.title = t.text;
+    el.tool.style.color = t.bad ? 'var(--bad)' : '';
+    el.check.disabled = t.bad; el.extract.disabled = t.bad;
+  };
+
+  // --- mode switch
+  const setMode = (m) => {
+    if (running || m === mode) return;
+    fields[mode].src = el.archive.value; fields[mode].out = el.out.value;
+    mode = m;
+    const f = mode === 'fpkg', v = mode === 'view';
+    $('modeExtract').classList.toggle('on', mode === 'extract'); $('modeFpkg').classList.toggle('on', f); $('modeView').classList.toggle('on', v);
+    document.body.classList.toggle('view', v);
+    $('srcLabel').textContent = v ? 'PS5 package (.pkg)' : f ? 'Game folder, or a .zip / .7z / .rar holding one' : 'Archive (first part)';
+    el.archive.placeholder = v ? 'Drop a .pkg here or browse…' : f ? 'Drop a PPSA game folder or archive here… (needs sce_sys/param.json)' : 'Drop a file here or browse… e.g. part01.rar';
+    $('browseArchive').textContent = f ? 'Archive…' : 'Browse…';
+    el.browseFolder.classList.toggle('hidden', !f);
+    $('pwRow').classList.toggle('hidden', v); $('outRow').classList.toggle('hidden', v);
+    $('pwLabel').textContent = f ? 'Archive password (leave empty if none)' : 'Password (leave empty if none)';
+    $('outLabel').textContent = f ? 'Save .pkg to' : 'Extract to';
+    el.out.placeholder = f ? 'Folder for the .pkg (default: next to the source)' : 'Output folder';
+    el.kraken.classList.toggle('hidden', !f);
+    el.check.textContent = v ? 'Reload' : 'Check';
+    el.extract.textContent = v ? 'Extract all…' : f ? 'Make FPKG' : 'Extract';
+    el.archive.value = fields[mode].src; el.out.value = fields[mode].out;
+    clearLog(); resetState(); showTool();
+    if (f) log('Packs a PS5 game folder (or an archive holding one, read in place) into a debug FPKG .pkg.\nThe console needs a jailbreak with debug-pkg install support to install it.');
+    if ((f || v) && tools.fpkg.bad) log('\n✖ ' + tools.fpkg.text);
+    if (v) el.extract.disabled = true;
+    if (v && el.archive.value && !tools.fpkg.bad) openPkg();
+    try { localStorage.setItem('mode', mode); } catch (_) {}
+  };
+  $('modeExtract').onclick = () => setMode('extract');
+  $('modeFpkg').onclick = () => setMode('fpkg');
+  $('modeView').onclick = () => setMode('view');
+
+  // --- dialogs
+  $('browseArchive').onclick = async () => {
+    const f = mode === 'fpkg';
+    const p = await T.dialog.open({
+      multiple: false, directory: false,
+      title: mode === 'view' ? 'Choose a PS5 package' : f ? 'Choose an archive holding one game (first part)' : 'Choose the first part of the archive',
+      filters: [mode === 'view' ? { name: 'Packages', extensions: ['pkg'] } : f
+        ? { name: 'Archives', extensions: ['zip', '7z', 'rar'] }
+        : { name: 'Archives', extensions: ['rar', '7z', 'zip', '001', 'tar', 'gz', 'tgz', 'xz', 'bz2', 'zst', 'iso', 'dmg', 'cab', 'wim'] }],
+    });
+    if (p) setArchive(typeof p === 'string' ? p : p.path);
+  };
+  el.browseFolder.onclick = async () => {
+    const p = await T.dialog.open({ multiple: false, directory: true, title: 'Choose the game folder (the one holding sce_sys and eboot.bin)' });
+    if (p) setArchive(typeof p === 'string' ? p : p.path);
+  };
+  $('browseOut').onclick = async () => {
+    const p = await T.dialog.open({ multiple: false, directory: true, title: mode === 'fpkg' ? 'Choose where to save the .pkg' : 'Choose where to extract' });
+    if (p) { el.out.value = typeof p === 'string' ? p : p.path; fields[mode].outTouched = true; resetState(); }
+  };
+  el.out.addEventListener('input', () => { fields[mode].outTouched = true; resetState(); });
+  el.archive.addEventListener('change', () => setArchive(el.archive.value.trim()));
+  el.password.addEventListener('input', resetState);
+  el.kraken.addEventListener('change', () => { if (probe) renderProbe(probe); });
+  $('togglePw').onclick = () => {
+    const show = el.password.type === 'password';
+    el.password.type = show ? 'text' : 'password';
+    $('togglePw').textContent = show ? 'Hide' : 'Show';
+  };
+
+  // --- drag and drop (native paths from Tauri). A dropped folder means FPKG mode.
+  T.event.listen('tauri://drag-enter', () => el.main.classList.add('drop'));
+  T.event.listen('tauri://drag-leave', () => el.main.classList.remove('drop'));
+  T.event.listen('tauri://drag-drop', async (e) => {
+    el.main.classList.remove('drop');
+    const paths = (e.payload && e.payload.paths) || [];
+    if (!paths.length || running) return;
+    if (/\.pkg$/i.test(paths[0])) setMode('view');
+    else if (mode !== 'fpkg' && (await invoke('path_kind', { path: paths[0] })) === 'dir') setMode('fpkg');
+    setArchive(paths[0]);
+  });
+
+  // --- check: extract mode
+  const checkExtract = async (archive, out) => {
+    const r = await invoke('probe', { archive, password: el.password.value, outDir: out });
+    el.fFiles.textContent = r.files + (r.folders ? ` (+${r.folders} folders)` : '');
+    el.fVol.textContent = r.volumes;
+    el.fSize.textContent = fmt(r.unpacked);
+    el.fFree.textContent = fmt(r.free);
+    el.facts.classList.remove('hidden');
+    const need = Math.ceil(r.unpacked * 1.02);
+    el.spaceNote.className = 'note';
+    if (r.free >= need) {
+      el.spaceNote.classList.add('ok');
+      el.spaceNote.textContent = `Enough room: ${fmt(r.free - r.unpacked)} would remain after extraction.`;
+    } else {
+      el.spaceNote.classList.add('bad');
+      el.spaceNote.textContent = `Not enough space: about ${fmt(need - r.free)} more is needed on that disk. Extraction will not start.`;
+    }
+    log('Using ' + r.tool);
+    return r.free >= need;
+  };
+
+  // --- check: fpkg mode
+  const note = (cls, text) => { const d = document.createElement('div'); d.className = 'note ' + cls; d.textContent = text; el.gNotes.appendChild(d); };
+  const renderProbe = (r) => {
+    el.gTitle.textContent = r.title || '–'; el.gTitle.title = r.title || '';
+    el.gId.textContent = r.title_id || '–'; el.gId.title = r.content_id || '';
+    el.gVer.textContent = r.version || '–';
+    el.gSize.textContent = fmt(r.bytes); el.gSize.title = `${r.files} files`;
+    el.gFree.textContent = fmt(r.free);
+    el.gNotes.textContent = '';
+    let ok = true;
+    if (r.patch) { note('bad', 'This is a patch package: it can be browsed but not converted.'); ok = false; }
+    if (!r.title_id) { note('bad', 'No title id found: this does not look like a PS5 game folder (sce_sys/param.json missing?).'); ok = false; }
+    if (/^CUSA/i.test(r.title_id || '')) note('warn', `${r.title_id} is a PS4 title id; this makes PS5 packages.`);
+    if (r.additional_content) note('warn', 'No eboot.bin: packed as additional content (a DLC or an update).');
+    if (r.dlcs) note('warn', `${r.dlcs} embedded DLC found in the dump; they go into the package with the game.`);
+    if (r.firmware) note('', `Needs firmware ${r.firmware} or later.`);
+    if (r.unsigned) note('warn', `${r.unsigned} executables are plain ELF; the conversion fake-signs them.`);
+    for (const f of r.findings || []) note(/error|refus|cannot|can't|missing/i.test(f) ? 'bad' : 'warn', f);
+    // A .pkg is at most the game's size (compression only shrinks it), written beside as .part.
+    const need = Math.ceil(r.bytes * 1.02);
+    if (r.free >= need) note('ok', `Enough room: ${fmt(r.free)} free, the .pkg is at most ${fmt(r.bytes)}.`);
+    else if (el.kraken.value === 'stored') { note('bad', `Not enough space: about ${fmt(need - r.free)} more is needed for an uncompressed .pkg.`); ok = false; }
+    else note('warn', `Tight on space: ${fmt(r.free)} free for up to ${fmt(r.bytes)}. Compression usually shrinks it, but it may not fit.`);
+    el.gFacts.classList.remove('hidden');
+    return ok;
+  };
+  const checkFpkg = async (source, out) => {
+    const r = await invoke('fpkg_probe', { source, password: el.password.value, outDir: out });
+    probe = r;
+    log(`${r.describe || r.kind}`);
+    if (r.content_id) log(`Content ID: ${r.content_id}`);
+    log('Using ps5-dump-forge (' + r.tool + ')');
+    return renderProbe(r);
+  };
+
+  const runCheck = async () => {
+    if (mode === 'view') return openPkg();
+    const src = el.archive.value.trim(), out = el.out.value.trim();
+    if (!src) { log(mode === 'fpkg' ? 'Choose a game folder or archive first.' : 'Choose an archive first.'); return false; }
+    if (!out && mode === 'extract') { log('Choose an output folder.'); return false; }
+    clearLog(); setBusy(true); el.cancel.classList.add('hidden');
+    log(mode === 'fpkg' ? 'Reading the game…' : 'Reading archive listing…');
+    try {
+      checked = mode === 'fpkg' ? await checkFpkg(src, out) : await checkExtract(src, out);
+      const verb = mode === 'fpkg' ? 'build' : 'extract';
+      log(checked ? `Ready to ${verb}.` : `Fix the problem above, then try again.`);
+    } catch (err) {
+      el.facts.classList.add('hidden'); el.gFacts.classList.add('hidden');
+      log('✖ ' + err);
+      checked = false;
+    } finally {
+      setBusy(false);
+    }
+    return checked;
+  };
+  el.check.onclick = runCheck;
+
+  // --- run
+  el.extract.onclick = async () => {
+    if (running) return;
+    if (mode === 'view') return extractAll();
+    if (!checked && !(await runCheck())) return;
+    const src = el.archive.value.trim(), out = el.out.value.trim();
+    clearLog(); cancelled = false; startedAt = Date.now(); lastOutput = '';
+    el.bar.classList.remove('done', 'fail');
+    el.fill.style.width = '0%'; el.pct.textContent = '0%'; el.cur.textContent = ''; el.eta.textContent = '';
+    el.progressWrap.classList.remove('hidden'); el.openOut.classList.add('hidden');
+    setBusy(true);
+    try {
+      if (mode === 'fpkg') {
+        log(`Building a debug FPKG of ${probe.title || probe.title_id} (${el.kraken.value})`);
+        await invoke('fpkg_build', {
+          source: src, password: el.password.value, outDir: out,
+          title: probe.title || '', titleId: probe.title_id || '', kraken: el.kraken.value,
+        });
+      } else {
+        log(`Extracting to ${out}`);
+        await invoke('extract', { archive: src, password: el.password.value, outDir: out });
+      }
+    } catch (err) {
+      log('✖ ' + err); el.bar.classList.add('fail'); setBusy(false);
+    }
+  };
+  el.cancel.onclick = async () => { cancelled = true; try { await invoke('cancel'); } catch (_) {} };
+  el.openOut.onclick = () => invoke('reveal', { path: lastOutput || el.out.value.trim() });
+
+  T.event.listen('progress', (e) => {
+    const { percent, line } = e.payload;
+    el.fill.style.width = percent + '%'; el.pct.textContent = percent + '%';
+    const rest = line.replace(/^\s*\d+%\s*(\d+\s*)?(-\s*)?/, '');
+    if (rest) el.cur.textContent = rest;
+    if (percent > 0) {
+      const elapsed = (Date.now() - startedAt) / 1000;
+      const remain = elapsed * (100 - percent) / percent;
+      const m = Math.floor(remain / 60), s = Math.round(remain % 60);
+      el.eta.textContent = percent >= 100 ? '' : `~${m}m ${s}s left`;
+    }
+  });
+  T.event.listen('log', (e) => log(e.payload));
+  T.event.listen('done', (e) => {
+    const r = e.payload;
+    setBusy(false); showTool();
+    el.eta.textContent = '';
+    if (r.ok) {
+      el.fill.style.width = '100%'; el.pct.textContent = '100%'; el.bar.classList.add('done');
+      const secs = Math.round((Date.now() - startedAt) / 1000);
+      if (r.output) { lastOutput = r.output; log(`✔ Wrote ${r.output}${r.bytes ? ' (' + fmt(r.bytes) + ')' : ''}`); }
+      log(`✔ Done in ${Math.floor(secs / 60)}m ${secs % 60}s.`);
+      el.openOut.textContent = r.output ? 'Show in Finder' : 'Open folder';
+      el.openOut.classList.remove('hidden');
+      el.cur.textContent = '';
+    } else {
+      el.bar.classList.add('fail');
+      const partial = mode === 'fpkg' ? 'The unfinished .part file was removed.' : mode === 'view' ? 'The unfinished folder was removed.' : 'Partially extracted files were left in the output folder.';
+      const tool = mode === 'extract' ? '7-Zip' : 'ps5-dump-forge';
+      log(cancelled ? `■ Cancelled. ${partial}` : '✖ ' + (r.message || `${tool} exited with code ${r.code}`));
+    }
+  });
+
+  // --- viewer
+  const vNote = (cls, text) => { const d = document.createElement('div'); d.className = 'note ' + cls; d.textContent = text; $('vNotes').appendChild(d); };
+  const renderFiles = () => {
+    const box = $('flist'); box.textContent = '';
+    if (!view) return;
+    const q = $('vFilter').value.trim().toLowerCase();
+    let list = view.file_list;
+    if (q) list = list.filter(([p]) => p.toLowerCase().includes(q));
+    list = list.slice().sort($('vSort').value === 'size' ? (a, b) => b[1] - a[1] : (a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
+    const total = list.reduce((n, [, z]) => n + z, 0);
+    $('vCount').textContent = `${list.length.toLocaleString()} of ${view.file_list.length.toLocaleString()} files · ${fmt(total)}`;
+    const MAX = 1500;
+    const frag = document.createDocumentFragment();
+    for (const [p, z] of list.slice(0, MAX)) {
+      const r = document.createElement('div'); r.className = 'r';
+      const a = document.createElement('span'); a.textContent = p; a.title = p;
+      const b = document.createElement('span'); b.textContent = fmt(z);
+      r.append(a, b); frag.appendChild(r);
+    }
+    if (list.length > MAX) { const m = document.createElement('div'); m.className = 'more'; m.textContent = `… ${(list.length - MAX).toLocaleString()} more; type in the filter to narrow the list.`; frag.appendChild(m); }
+    box.appendChild(frag);
+  };
+  $('vFilter').addEventListener('input', renderFiles);
+  $('vSort').addEventListener('change', renderFiles);
+
+  async function openPkg() {
+    const src = el.archive.value.trim();
+    if (!src) return false;
+    clearLog(); resetState(); view = null;
+    $('viewer').classList.add('hidden');
+    setBusy(true); el.cancel.classList.add('hidden');
+    log('Reading ' + src.slice(src.lastIndexOf('/') + 1) + '…');
+    try {
+      const r = await invoke('fpkg_probe', { source: src, password: '', outDir: '', withFiles: true });
+      view = r;
+      $('vTitle').textContent = r.title || r.title_id || '(no title)';
+      if (r.additional_content) $('vTitle').insertAdjacentHTML('beforeend', '<span class="tag">DLC / update</span>');
+      if (r.kind && r.kind !== 'pkg') $('vTitle').insertAdjacentHTML('beforeend', '<span class="tag">' + r.kind + '</span>');
+      $('vCid').textContent = r.content_id || '–'; $('vCid').title = r.content_id || '';
+      $('vId').textContent = r.title_id || '–';
+      $('vVer').textContent = r.version || '–';
+      $('vFw').textContent = r.firmware || '–'; $('vFw').title = r.sdk ? 'SDK ' + r.sdk : '';
+      $('vPkg').textContent = r.package_bytes ? fmt(r.package_bytes) : '–';
+      $('vSize').textContent = fmt(r.bytes); $('vSize').title = `${r.files} files, unpacked`;
+      const box = $('vCoverBox');
+      box.innerHTML = '';
+      if (r.cover) { const img = document.createElement('img'); img.src = r.cover; img.className = 'cover'; img.alt = ''; box.appendChild(img); box.style.background = 'none'; }
+      else { box.textContent = r.title_id || 'PKG'; box.style.background = ''; }
+      $('vNotes').textContent = '';
+      if (r.backport_firmware) vNote('warn', `Backported: runs from firmware ${r.backport_firmware} (fakelib/).`);
+      if (r.dlcs) vNote('', `${r.dlcs} DLC embedded.`);
+      if (r.unsigned) vNote('warn', `${r.unsigned} executables are plain ELF (not fake-signed): the console won't launch them.`);
+      for (const f of r.findings || []) vNote(/error|refus|cannot|can't|missing/i.test(f) ? 'bad' : 'warn', f);
+      $('vDetails').textContent = '';
+      for (const d of r.details || []) { const x = document.createElement('div'); x.textContent = d; $('vDetails').appendChild(x); }
+      $('vFilter').value = '';
+      renderFiles();
+      $('viewer').classList.remove('hidden');
+      $('copyCid').classList.toggle('hidden', !r.content_id);
+      log(r.describe || '');
+      return true;
+    } catch (err) {
+      log('✖ ' + err);
+      return false;
+    } finally {
+      setBusy(false);
+      el.extract.disabled = !view;
+    }
+  }
+
+  async function extractAll() {
+    if (!view) { if (!(await openPkg())) return; }
+    const dir = await T.dialog.open({ multiple: false, directory: true, title: 'Choose where to extract the game folder' });
+    if (!dir) return;
+    const out = typeof dir === 'string' ? dir : dir.path;
+    const free = await invoke('free_bytes', { path: out });
+    if (free < view.bytes * 1.02) { log(`✖ Not enough space: ${fmt(view.bytes)} needed, ${fmt(free)} free on that disk.`); return; }
+    clearLog(); cancelled = false; startedAt = Date.now(); lastOutput = '';
+    el.bar.classList.remove('done', 'fail');
+    el.fill.style.width = '0%'; el.pct.textContent = '0%'; el.cur.textContent = ''; el.eta.textContent = '';
+    el.progressWrap.classList.remove('hidden'); el.openOut.classList.add('hidden');
+    setBusy(true);
+    log(`Extracting ${view.title || view.title_id} (${fmt(view.bytes)}) to ${out}`);
+    try {
+      await invoke('fpkg_build', { source: el.archive.value.trim(), password: '', outDir: out,
+        title: view.title || '', titleId: view.title_id || '', kraken: 'fast', to: 'folder' });
+    } catch (err) { log('✖ ' + err); el.bar.classList.add('fail'); setBusy(false); }
+  }
+  $('copyCid').onclick = async () => {
+    if (!view || !view.content_id) return;
+    try { await navigator.clipboard.writeText(view.content_id); log('Copied ' + view.content_id); }
+    catch (_) { log('Content ID: ' + view.content_id + ' (select and copy it from here)'); }
+  };
+
+  // --- startup
+  invoke('tool_path').then(p => { tools.extract.text = p; }).catch(err => { tools.extract = { text: String(err), bad: true }; })
+    .finally(() => { if (mode === 'extract') showTool(); });
+  invoke('forge_path').then(p => { tools.fpkg.text = p; }).catch(err => { tools.fpkg = { text: String(err), bad: true }; })
+    .finally(() => { if (mode !== 'extract') { showTool(); if (tools.fpkg.bad) log('\n✖ ' + tools.fpkg.text); } });
+  try {
+    const last = localStorage.getItem('lastArchive');
+    if (last) { fields.extract.src = last; fields.extract.out = defaultOut(last); el.archive.value = last; el.out.value = fields.extract.out; }
+    const lastF = localStorage.getItem('lastFpkgSource');
+    if (lastF) { fields.fpkg.src = lastF; fields.fpkg.out = parentDir(lastF); }
+    const lastP = localStorage.getItem('lastPkg');
+    if (lastP) fields.view.src = lastP;
+    const m = localStorage.getItem('mode');
+    if (m === 'fpkg' || m === 'view') setMode(m);
+  } catch (_) {}
+})();
+</script>
+</body>
+</html>
