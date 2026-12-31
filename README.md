@@ -3,14 +3,16 @@
 A small macOS app (Tauri 2) with three modes:
 
 - **Extract archive**: drives 7-Zip (`7zz`) and RARLAB `unrar`: multi-part archives, passwords and a
-  free-space check before extracting.
-- **Make PS5 FPKG**: turns a PS5 game folder, or a `.zip` / `.7z` / `.rar` holding one, into a debug
+  free-space check before extracting. Choosing an archive lists its files (filter, sort by path or
+  size) before anything is extracted.
+- **Make PS5 FPKG**: turns a PS5 game folder, an `.exfat` image, or a `.zip` / `.7z` / `.rar` holding one, into a debug
   FPKG `.pkg` (Kraken-compressed), using the
   [`ps5-dump-forge`](https://github.com/quer3q/ps5-dump-forge) CLI. An archive is read in place:
-  nothing is extracted to disk first. Dropping a folder on the window switches to this mode.
+  nothing is extracted to disk first. **Make exFAT** writes the same game as an uncompressed `.exfat`
+  image instead. Dropping a folder on the window switches to this mode.
 - **View PKG**: opens a PS5 debug FPKG: cover, title, title/content ID, version, firmware, package vs
-  content size, package internals, a filterable file list, **Extract all** (pkg → game folder) and
-  **Copy content ID**. Retail PS5 packages and PS4 packages are recognised and refused, because they
+  content size, package internals, a filterable file list, **Extract all** (pkg → game folder),
+  **Make exFAT** (pkg → `.exfat` image) and **Copy content ID**. Retail PS5 packages and PS4 packages are recognised and refused, because they
   are encrypted. Dropping a `.pkg` on the window opens it here.
 
 ## Requirements
@@ -28,7 +30,8 @@ Download `ps5-dump-forge-<version>-macos-universal.zip` from its
 next to its own executable (`Unpack.app/Contents/MacOS/`).
 
 Unpack calls it as `inspect <src> --json --password-stdin` and
-`convert <src> --to pkg --kraken <level> --password-stdin [-o out.pkg]`, and reads its JSON event lines
+`convert <src> --to pkg --kraken <level> --password-stdin [-o out.pkg]` (or `--to exfat` / `--to folder`,
+without `--kraken`), and reads its JSON event lines
 (`stages` / `progress` / `log` / `done`). An archive password goes on stdin, never on the command line.
 Cancel sends SIGTERM so the tool removes its partial `.part` file.
 

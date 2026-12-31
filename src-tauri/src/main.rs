@@ -54,6 +54,10 @@ fn friendly(raw: &str) -> String {
     if r.contains("wrong password") || r.contains("cannot open encrypted archive") || r.contains("password is incorrect") {
         return "Wrong password.".into();
     }
+    // 7-Zip asked for a password and got none: the file names are encrypted too.
+    if r.contains("enter password") {
+        return "This archive needs a password. Enter it above, then click Check to list the contents.".into();
+    }
     if r.contains("unsupported method") {
         return "7-Zip cannot decode this archive's compression. For RAR files install RARLAB's unrar (https://www.rarlab.com/download.htm) into /opt/homebrew/bin and try again.".into();
     }
@@ -97,7 +101,13 @@ struct Probe {
     volumes: u64,
     free: u64,
     tool: String,
+    /// Every file: (path, unpacked size); folders are only counted.
+    file_list: Vec<(String, u64)>,
 }
+
+/// What an archive holds, from the extractor's own listing.
+#[derive(Default)]
+struct Listing { folders: u64, packed: u64, volumes: u64, files: Vec<(String, u64)> }
 
 /// Free bytes on the volume that will hold `dir` (walks up to an existing ancestor).
 fn free_space(dir: &str) -> u64 {
@@ -123,22 +133,27 @@ fn run_capture(cmd: &mut Command) -> Result<(bool, String), String> {
     Ok((out.status.success(), text))
 }
 
-fn probe_7z(tool: &Path, archive: &str, password: &str) -> Result<(u64, u64, u64, u64, u64), String> {
+fn probe_7z(tool: &Path, archive: &str, password: &str) -> Result<Listing, String> {
     let mut cmd = Command::new(tool);
     cmd.arg("l").arg("-slt");
     if !password.is_empty() { cmd.arg(format!("-p{}", password)); }
     cmd.arg(archive);
     let (ok, text) = run_capture(&mut cmd)?;
     if !ok { return Err(friendly(&text)); }
+    Ok(parse_7z(&text))
+}
 
+/// `7zz l -slt`: "Key = value" blocks after a line of dashes, one block per entry.
+fn parse_7z(text: &str) -> Listing {
     let mut in_entries = false;
-    let (mut files, mut folders, mut unpacked, mut packed, mut volumes) = (0u64, 0u64, 0u64, 0u64, 1u64);
-    let (mut cur_size, mut cur_packed, mut cur_dir, mut has) = (0u64, 0u64, false, false);
-    let mut flush = |size: &mut u64, pk: &mut u64, dir: &mut bool, has: &mut bool| {
-        if *has {
-            if *dir { folders += 1; } else { files += 1; unpacked += *size; packed += *pk; }
+    let mut volumes = 1u64;
+    let mut l = Listing::default();
+    let (mut name, mut cur_size, mut cur_packed, mut cur_dir) = (None::<String>, 0u64, 0u64, false);
+    let mut flush = |name: &mut Option<String>, size: &mut u64, pk: &mut u64, dir: &mut bool| {
+        if let Some(n) = name.take() {
+            if *dir { l.folders += 1; } else { l.packed += *pk; l.files.push((n, *size)); }
         }
-        *size = 0; *pk = 0; *dir = false; *has = false;
+        *size = 0; *pk = 0; *dir = false;
     };
     for line in text.lines() {
         let line = line.trim_end();
@@ -147,10 +162,10 @@ fn probe_7z(tool: &Path, archive: &str, password: &str) -> Result<(u64, u64, u64
             if let Some(v) = parse_kv(line, "Volumes") { volumes = v.parse().unwrap_or(1); }
             continue;
         }
-        if line.is_empty() { flush(&mut cur_size, &mut cur_packed, &mut cur_dir, &mut has); continue; }
-        if parse_kv(line, "Path").is_some() {
-            flush(&mut cur_size, &mut cur_packed, &mut cur_dir, &mut has);
-            has = true;
+        if line.is_empty() { flush(&mut name, &mut cur_size, &mut cur_packed, &mut cur_dir); continue; }
+        if let Some(v) = parse_kv(line, "Path") {
+            flush(&mut name, &mut cur_size, &mut cur_packed, &mut cur_dir);
+            name = Some(v.to_string());
         } else if let Some(v) = parse_kv(line, "Size") {
             cur_size = v.parse().unwrap_or(0);
         } else if let Some(v) = parse_kv(line, "Packed Size") {
@@ -161,18 +176,23 @@ fn probe_7z(tool: &Path, archive: &str, password: &str) -> Result<(u64, u64, u64
             if v.starts_with('D') { cur_dir = true; }
         }
     }
-    flush(&mut cur_size, &mut cur_packed, &mut cur_dir, &mut has);
-    Ok((files, folders, unpacked, packed, volumes))
+    flush(&mut name, &mut cur_size, &mut cur_packed, &mut cur_dir);
+    l.volumes = volumes;
+    l
 }
 
-fn probe_unrar(tool: &Path, archive: &str, password: &str) -> Result<(u64, u64, u64, u64, u64), String> {
+fn probe_unrar(tool: &Path, archive: &str, password: &str) -> Result<Listing, String> {
     let mut cmd = Command::new(tool);
     cmd.arg("lt").arg("-v").arg("-idp");
     cmd.arg(if password.is_empty() { "-p-".to_string() } else { format!("-p{}", password) });
     cmd.arg(archive);
     let (ok, text) = run_capture(&mut cmd)?;
     if !ok { return Err(friendly(&text)); }
+    Ok(parse_unrar(&text))
+}
 
+/// `unrar lt -v`: "Key: value" blocks, listed volume by volume.
+fn parse_unrar(text: &str) -> Listing {
     // A file that spans two volumes is listed under both; dedupe by name.
     let mut seen: HashMap<String, (bool, u64, u64)> = HashMap::new();
     let mut volumes = 0u64;
@@ -200,11 +220,11 @@ fn probe_unrar(tool: &Path, archive: &str, password: &str) -> Result<(u64, u64, 
         }
     }
     flush(&mut name, &mut is_dir, &mut size, &mut packed);
-    let (mut files, mut folders, mut unpacked, mut pk) = (0u64, 0u64, 0u64, 0u64);
-    for (_, (d, s, p)) in seen.iter() {
-        if *d { folders += 1; } else { files += 1; unpacked += s; pk += p; }
+    let mut l = Listing { volumes: volumes.max(1), ..Default::default() };
+    for (n, (d, s, p)) in seen {
+        if d { l.folders += 1; } else { l.packed += p; l.files.push((n, s)); }
     }
-    Ok((files, folders, unpacked, pk, volumes.max(1)))
+    l
 }
 
 #[tauri::command]
@@ -216,7 +236,10 @@ fn probe(archive: String, password: String, out_dir: String) -> Result<Probe, St
         Tool::SevenZip(p) => (probe_7z(&p, &archive, &password)?, format!("7-Zip ({})", p.display())),
         Tool::Unrar(p) => (probe_unrar(&p, &archive, &password)?, format!("unrar ({})", p.display())),
     };
-    Ok(Probe { files: r.0, folders: r.1, unpacked: r.2, packed: r.3, volumes: r.4, free: free_space(&out_dir), tool })
+    Ok(Probe {
+        files: r.files.len() as u64, folders: r.folders, unpacked: r.files.iter().map(|f| f.1).sum(),
+        packed: r.packed, volumes: r.volumes, free: free_space(&out_dir), tool, file_list: r.files,
+    })
 }
 
 /// Read one chunk terminated by \n, \r or backspace (both tools redraw their
@@ -555,6 +578,27 @@ fn output_name(dir: &str, title: &str, title_id: &str, ext: &str) -> PathBuf {
     p
 }
 
+/// What `convert --to` may write, and its file extension: "pkg" builds an FPKG, "exfat" an exFAT
+/// image, "folder" is the viewer's Extract all (a .pkg back to a game folder).
+fn target_ext(to: &str) -> Option<&'static str> {
+    match to {
+        "pkg" => Some(".pkg"),
+        "exfat" => Some(".exfat"),
+        "folder" => Some(""),
+        _ => None,
+    }
+}
+
+/// Forge's arguments for a conversion. Only a .pkg takes a Kraken level; without `output` forge
+/// names the result itself, next to the source.
+fn convert_args(source: &str, to: &str, kraken: &str, output: Option<&Path>) -> Vec<std::ffi::OsString> {
+    let mut args: Vec<std::ffi::OsString> = vec!["convert".into(), source.into(), "--to".into(), to.into()];
+    if to == "pkg" { args.extend(["--kraken".into(), kraken.into()]); }
+    args.push("--password-stdin".into());
+    if let Some(o) = output { args.extend(["-o".into(), o.into()]); }
+    args
+}
+
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 fn fpkg_build(app: AppHandle, state: State<Running>, source: String, password: String, out_dir: String,
@@ -564,22 +608,20 @@ fn fpkg_build(app: AppHandle, state: State<Running>, source: String, password: S
         return Err("A job is already running.".into());
     }
     let tool = forge().ok_or(FORGE_MISSING)?;
-    // "pkg": build an FPKG; "folder": the viewer's Extract all (a .pkg back to a game folder).
     let to = to.unwrap_or_else(|| "pkg".into());
-    if to != "pkg" && to != "folder" { return Err("Unknown target.".into()); }
+    let ext = target_ext(&to).ok_or("Unknown target.")?;
     if to == "pkg" && !["fast", "balanced", "smallest", "stored"].contains(&kraken.as_str()) {
         return Err("Unknown compression level.".into());
     }
-    let mut cmd = Command::new(tool);
-    cmd.arg("convert").arg(&source).arg("--to").arg(&to);
-    if to == "pkg" { cmd.arg("--kraken").arg(&kraken); }
-    cmd.arg("--password-stdin");
     // In the source's own folder forge picks the name itself; elsewhere name it the same way.
     let dir = out_dir.trim().trim_end_matches('/').to_string();
+    let mut output = None;
     if !dir.is_empty() && dir != source_parent(&source) {
         std::fs::create_dir_all(&dir).map_err(|e| format!("Cannot create the output folder: {}", e))?;
-        cmd.arg("-o").arg(output_name(&dir, &title, &title_id, if to == "pkg" { ".pkg" } else { "" }));
+        output = Some(output_name(&dir, &title, &title_id, ext));
     }
+    let mut cmd = Command::new(tool);
+    cmd.args(convert_args(&source, &to, &kraken, output.as_deref()));
     cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
 
     let mut child = cmd.spawn().map_err(|e| format!("Could not start ps5-dump-forge: {}", e))?;
@@ -811,6 +853,34 @@ echo "ps5-dump-forge: wrote $out (12 files, 3000 bytes)" >&2
         let d = forge_done(0, r.as_ref(), "");
         assert_eq!(d["output"].as_str().unwrap(), want.display().to_string());
         assert!(want.is_file());
+    }
+
+    #[test]
+    fn archive_listings_keep_names_and_sizes() {
+        let l = parse_7z("Path = /a/x.zip\nType = zip\nVolumes = 2\n\n----------\nPath = docs\nFolder = +\nSize = 0\n\n\
+            Path = docs/a = b.txt\nFolder = -\nSize = 10\nPacked Size = 4\n\nPath = empty\nSize = \nPacked Size = \n");
+        assert_eq!(l.files, vec![("docs/a = b.txt".to_string(), 10), ("empty".to_string(), 0)]);
+        assert_eq!((l.folders, l.packed, l.volumes), (1, 4, 2));
+
+        // big.bin spans both volumes: one file, its packed parts added up.
+        let mut l = parse_unrar("Archive: x.part1.rar\n\n        Name: d\n        Type: Directory\n\n        Name: big.bin\n        Type: File\n        Size: 100\n Packed size: 30\n\n\
+            Archive: x.part2.rar\n\n        Name: big.bin\n        Type: File\n        Size: 100\n Packed size: 20\n\n        Name: d/s.txt\n        Type: File\n        Size: 5\n Packed size: 5\n");
+        l.files.sort();
+        assert_eq!(l.files, vec![("big.bin".to_string(), 100), ("d/s.txt".to_string(), 5)]);
+        assert_eq!((l.folders, l.packed, l.volumes), (1, 55, 2));
+        assert!(friendly("Listing archive: x.7z\n\nEnter password:\n\nBreak signaled").starts_with("This archive needs a password"));
+    }
+
+    #[test]
+    fn exfat_target_has_its_own_name_and_no_kraken_level() {
+        assert_eq!((target_ext("pkg"), target_ext("exfat"), target_ext("folder")), (Some(".pkg"), Some(".exfat"), Some("")));
+        assert_eq!(target_ext("ffpkg"), None);
+        let out = output_name("/nowhere", "Mock Game", "PPSA01234", ".exfat");
+        assert_eq!(out, Path::new("/nowhere/[Mock Game]-[PPSA01234].exfat"));
+        assert_eq!(convert_args("/g/PPSA01234", "exfat", "fast", Some(&out)),
+            ["convert", "/g/PPSA01234", "--to", "exfat", "--password-stdin", "-o", "/nowhere/[Mock Game]-[PPSA01234].exfat"]);
+        assert_eq!(convert_args("/g/a.zip", "pkg", "fast", None),
+            ["convert", "/g/a.zip", "--to", "pkg", "--kraken", "fast", "--password-stdin"]);
     }
 
     #[test]
